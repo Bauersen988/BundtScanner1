@@ -1,0 +1,246 @@
+package com.example.myapplication.data
+
+import java.util.Locale
+
+object DanishPostalCodes {
+    private val DANISH_LOCALE = Locale.forLanguageTag("da-DK")
+
+    /**
+     * Common Danish postal codes -> city names (including Nordjylland, Midtjylland,
+     * Syddanmark, Fyn, Sjælland & Hovedstaden). Falls back to city text parsed from the label
+     * or user input if a rare postal code isn't listed.
+     */
+    private val postalToCity: Map<String, String> = mapOf(
+        // Hovedstaden & Nordsjælland
+        "1000" to "København K", "2000" to "Frederiksberg", "2100" to "København Ø",
+        "2150" to "Nordhavn", "2200" to "København N", "2300" to "København S",
+        "2400" to "København NV", "2450" to "København SV", "2500" to "Valby",
+        "2600" to "Glostrup", "2605" to "Brøndby", "2610" to "Rødovre",
+        "2620" to "Albertslund", "2625" to "Vallensbæk", "2630" to "Taastrup",
+        "2635" to "Ishøj", "2640" to "Hedehusene", "2650" to "Hvidovre",
+        "2660" to "Brøndby Strand", "2665" to "Vallensbæk Strand", "2670" to "Greve",
+        "2680" to "Solrød Strand", "2690" to "Karlslunde", "2700" to "Brønshøj",
+        "2720" to "Vanløse", "2730" to "Herlev", "2740" to "Skovlunde",
+        "2750" to "Ballerup", "2760" to "Måløv", "2765" to "Smørum",
+        "2770" to "Kastrup", "2791" to "Dragør", "2800" to "Kongens Lyngby",
+        "2820" to "Gentofte", "2830" to "Virum", "2840" to "Holte",
+        "2850" to "Nærum", "2860" to "Søborg", "2870" to "Dyssegård",
+        "2880" to "Bagsværd", "2900" to "Hellerup", "2920" to "Charlottenlund",
+        "2930" to "Klampenborg", "2942" to "Skodsborg", "2950" to "Vedbæk",
+        "2960" to "Rungsted Kyst", "2970" to "Hørsholm", "2980" to "Kokkedal",
+        "2990" to "Nivå", "3000" to "Helsingør", "3050" to "Humlebæk",
+        "3060" to "Espergærde", "3070" to "Snekkersten", "3080" to "Tikøb",
+        "3100" to "Hornbæk", "3120" to "Dronningmølle", "3140" to "Ålsgårde",
+        "3150" to "Hellebæk", "3200" to "Helsinge", "3210" to "Vejby",
+        "3220" to "Tisvildeleje", "3230" to "Græsted", "3250" to "Gilleleje",
+        "3300" to "Frederiksværk", "3310" to "Ølsted", "3320" to "Skævinge",
+        "3330" to "Gørløse", "3360" to "Liseleje", "3370" to "Melby",
+        "3390" to "Hundested", "3400" to "Hillerød", "3450" to "Allerød",
+        "3460" to "Birkerød", "3480" to "Fredensborg", "3490" to "Kvistgård",
+        "3500" to "Værløse", "3520" to "Farum", "3540" to "Lynge",
+        "3550" to "Slangerup", "3600" to "Frederikssund", "3630" to "Jægerspris",
+        "3650" to "Ølstykke", "3660" to "Stenløse", "3670" to "Veksø Sjælland",
+        "3700" to "Rønne", "3720" to "Aakirkeby", "3730" to "Nexø",
+        "3740" to "Svaneke", "3751" to "Østermarie", "3760" to "Gudhjem",
+        "3770" to "Allinge", "3782" to "Klemensker", "3790" to "Hasle",
+
+        // Sjælland & Øerne
+        "4000" to "Roskilde", "4030" to "Tune", "4040" to "Jyllinge",
+        "4050" to "Skibby", "4060" to "Kirke Såby", "4070" to "Kirke Hyllinge",
+        "4100" to "Ringsted", "4130" to "Viby Sjælland", "4140" to "Borup",
+        "4160" to "Herlufmagle", "4171" to "Glumsø", "4173" to "Fjenneslev",
+        "4174" to "Jystrup Midtsj", "4180" to "Sorø", "4190" to "Munke Bjergby",
+        "4200" to "Slagelse", "4220" to "Korsør", "4230" to "Skælskør",
+        "4241" to "Vemmelev", "4242" to "Boeslunde", "4243" to "Rude",
+        "4250" to "Fuglebjerg", "4261" to "Dalmose", "4262" to "Sandved",
+        "4270" to "Høng", "4281" to "Gørlev", "4291" to "Ruds Vedby",
+        "4293" to "Dianalund", "4295" to "Stenlille", "4296" to "Nyrup",
+        "4300" to "Holbæk", "4320" to "Lejre", "4330" to "Hvalsø",
+        "4340" to "Tølløse", "4350" to "Ugerløse", "4360" to "Kirke Eskilstrup",
+        "4370" to "Store Merløse", "4390" to "Vipperød", "4400" to "Kalundborg",
+        "4420" to "Regstrup", "4440" to "Mørkøv", "4450" to "Jyderup",
+        "4460" to "Snertinge", "4470" to "Svebølle", "4480" to "Store Fuglede",
+        "4490" to "Jerslev Sjælland", "4500" to "Nykøbing Sj", "4520" to "Svinninge",
+        "4532" to "Gislinge", "4534" to "Hørve", "4540" to "Fårevejle",
+        "4550" to "Asnæs", "4560" to "Vig", "4571" to "Grevinge",
+        "4572" to "Nørre Asmindrup", "4573" to "Højby", "4581" to "Rørvig",
+        "4583" to "Sjællands Odde", "4591" to "Føllenslev", "4592" to "Sejerø",
+        "4593" to "Eskebjerg", "4600" to "Køge", "4621" to "Gadstrup",
+        "4622" to "Havdrup", "4623" to "Lille Skensved", "4632" to "Bjæverskov",
+        "4640" to "Faxe", "4652" to "Hårlev", "4653" to "Karise",
+        "4654" to "Faxe Ladeplads", "4660" to "Store Heddinge", "4671" to "Strøby",
+        "4672" to "Klippinge", "4673" to "Rødvig Stevns", "4681" to "Herfølge",
+        "4682" to "Tureby", "4683" to "Rønnede", "4684" to "Holmegaard",
+        "4690" to "Haslev", "4700" to "Næstved", "4720" to "Præstø",
+        "4733" to "Tappernøje", "4735" to "Mern", "4736" to "Karrebæksminde",
+        "4750" to "Lundby", "4760" to "Vordingborg", "4771" to "Kalvehave",
+        "4772" to "Langebæk", "4773" to "Stensved", "4780" to "Stege",
+        "4791" to "Borre", "4792" to "Askeby", "4793" to "Bogø By",
+        "4800" to "Nykøbing F", "4840" to "Nørre Alslev", "4850" to "Stubbekøbing",
+        "4862" to "Guldborg", "4863" to "Eskilstrup", "4871" to "Horbelev",
+        "4872" to "Idestrup", "4873" to "Væggerløse", "4874" to "Gedser",
+        "4880" to "Nysted", "4891" to "Toreby L", "4892" to "Kettinge",
+        "4894" to "Øster Ulslev", "4895" to "Errindlev", "4900" to "Nakskov",
+        "4912" to "Harpelunde", "4913" to "Horslunde", "4920" to "Søllested",
+        "4930" to "Maribo", "4941" to "Bandholm", "4943" to "Torrig L",
+        "4944" to "Fejø", "4951" to "Nørreballe", "4952" to "Stokkemarke",
+        "4953" to "Vesterborg", "4960" to "Holeby", "4970" to "Rødby",
+        "4983" to "Dannemare", "4990" to "Sakskøbing",
+
+        // Fyn
+        "5000" to "Odense C", "5200" to "Odense V", "5210" to "Odense NV",
+        "5220" to "Odense SØ", "5230" to "Odense M", "5240" to "Odense NØ",
+        "5250" to "Odense SV", "5260" to "Odense S", "5270" to "Odense N",
+        "5290" to "Marslev", "5300" to "Kerteminde", "5320" to "Agedrup",
+        "5330" to "Munkebo", "5350" to "Rynkeby", "5370" to "Mesinge",
+        "5380" to "Dalby", "5390" to "Martofte", "5400" to "Bogense",
+        "5450" to "Otterup", "5462" to "Morud", "5463" to "Harndrup",
+        "5464" to "Brenderup Fyn", "5466" to "Asperup", "5471" to "Søndersø",
+        "5474" to "Veflinge", "5485" to "Skamby", "5491" to "Blommenslyst",
+        "5492" to "Vissenbjerg", "5500" to "Middelfart", "5540" to "Ullerslev",
+        "5550" to "Langeskov", "5560" to "Aarup", "5580" to "Nørre Aaby",
+        "5591" to "Gelsted", "5592" to "Ejby", "5600" to "Faaborg",
+        "5610" to "Assens", "5620" to "Glamsbjerg", "5631" to "Ebberup",
+        "5642" to "Millinge", "5672" to "Broby", "5683" to "Haarby",
+        "5690" to "Tommerup", "5700" to "Svendborg", "5750" to "Ringe",
+        "5762" to "Vester Skerninge", "5771" to "Stenstrup", "5772" to "Kværndrup",
+        "5792" to "Årslev", "5800" to "Nyborg", "5853" to "Ørbæk",
+        "5854" to "Gislev", "5856" to "Ryslinge", "5863" to "Ferritslev Fyn",
+        "5871" to "Frørup", "5874" to "Hesselager", "5881" to "Skårup Fyn",
+        "5882" to "Vejstrup", "5883" to "Oure", "5884" to "Gudme",
+        "5892" to "Gudbjerg Sydfyn", "5900" to "Rudkøbing", "5932" to "Humble",
+        "5935" to "Bagenkop", "5953" to "Tranekær", "5960" to "Marstal",
+        "5970" to "Ærøskøbing", "5985" to "Søby Ærø",
+
+        // Syd- og Sønderjylland
+        "6000" to "Kolding", "6040" to "Egtved", "6051" to "Almind",
+        "6052" to "Viuf", "6064" to "Jordrup", "6070" to "Christiansfeld",
+        "6091" to "Bjert", "6092" to "Sønder Stenderup", "6093" to "Sjølund",
+        "6094" to "Hejls", "6100" to "Haderslev", "6200" to "Aabenraa",
+        "6230" to "Rødekro", "6240" to "Løgumkloster", "6261" to "Bredebro",
+        "6270" to "Tønder", "6280" to "Højer", "6300" to "Gråsten",
+        "6310" to "Broager", "6320" to "Egernsund", "6330" to "Padborg",
+        "6340" to "Kruså", "6360" to "Tinglev", "6372" to "Bylderup-Bov",
+        "6392" to "Bolderslev", "6400" to "Sønderborg", "6430" to "Nordborg",
+        "6440" to "Augustenborg", "6470" to "Sydals", "6500" to "Vojens",
+        "6510" to "Gram", "6520" to "Toftlund", "6534" to "Agerskov",
+        "6535" to "Branderup J", "6541" to "Bevtoft", "6560" to "Sommersted",
+        "6580" to "Vamdrup", "6600" to "Vejen", "6621" to "Gesten",
+        "6622" to "Bække", "6623" to "Vorbasse", "6630" to "Rødding",
+        "6640" to "Lunderskov", "6650" to "Brørup", "6660" to "Lintrup",
+        "6670" to "Holsted", "6682" to "Hovborg", "6683" to "Føvling",
+        "6690" to "Gørding", "6700" to "Esbjerg", "6705" to "Esbjerg Ø",
+        "6710" to "Esbjerg V", "6715" to "Esbjerg N", "6720" to "Fanø",
+        "6731" to "Tjæreborg", "6740" to "Bramming", "6752" to "Glejbjerg",
+        "6753" to "Agerbæk", "6760" to "Ribe", "6771" to "Gredstedbro",
+        "6780" to "Skærbæk", "6792" to "Rømø", "6800" to "Varde",
+        "6818" to "Årre", "6823" to "Ansager", "6830" to "Nørre Nebel",
+        "6840" to "Oksbøl", "6851" to "Janderup Vestj", "6852" to "Billum",
+        "6853" to "Vejers Strand", "6854" to "Henne", "6855" to "Outrup",
+        "6857" to "Blåvand", "6862" to "Tistrup", "6870" to "Ølgod",
+        "6880" to "Tarm", "6893" to "Hemmet", "6900" to "Skjern",
+        "6920" to "Videbæk", "6933" to "Kibæk", "6940" to "Lem St",
+        "6950" to "Ringkøbing", "6960" to "Hvide Sande", "6971" to "Spjald",
+        "6973" to "Ørnhøj", "6980" to "Tim", "6990" to "Ulfborg",
+
+        // Midt- og Østjylland
+        "7000" to "Fredericia", "7080" to "Børkop", "7100" to "Vejle",
+        "7120" to "Vejle Øst", "7130" to "Juelsminde", "7140" to "Stouby",
+        "7150" to "Barrit", "7160" to "Tørring", "7171" to "Uldum",
+        "7173" to "Vonge", "7182" to "Bredsten", "7183" to "Randbøl",
+        "7184" to "Vandel", "7190" to "Billund", "7200" to "Grindsted",
+        "7250" to "Hejnsvig", "7260" to "Sønder Omme", "7270" to "Stakroge",
+        "7280" to "Sønder Felding", "7300" to "Jelling", "7321" to "Gadbjerg",
+        "7323" to "Give", "7330" to "Brande", "7361" to "Ejstrupholm",
+        "7362" to "Hampen", "7400" to "Herning", "7430" to "Ikast",
+        "7441" to "Bording", "7442" to "Engesvang", "7451" to "Sunds",
+        "7470" to "Karup J", "7480" to "Vildbjerg", "7490" to "Aulum",
+        "7500" to "Holstebro", "7540" to "Haderup", "7550" to "Sørvad",
+        "7560" to "Hjerm", "7570" to "Vemb", "7600" to "Struer",
+        "7620" to "Lemvig", "7650" to "Bøvlingbjerg", "7660" to "Bækmarksbro",
+        "7673" to "Harboøre", "7680" to "Thyborøn", "7700" to "Thisted",
+        "7730" to "Hanstholm", "7741" to "Frøstrup", "7742" to "Vesløs",
+        "7752" to "Snedsted", "7755" to "Bedsted Thy", "7760" to "Hurup Thy",
+        "7770" to "Vestervig", "7790" to "Thyholm", "7800" to "Skive",
+        "7830" to "Vinderup", "7840" to "Højslev", "7850" to "Stoholm Jyll",
+        "7860" to "Spøttrup", "7870" to "Roslev", "7884" to "Fur",
+        "7900" to "Nykøbing M", "7950" to "Erslev", "7960" to "Karby",
+        "7970" to "Redsted M", "7980" to "Vils", "7990" to "Øster Assels",
+        "8000" to "Aarhus C", "8200" to "Aarhus N", "8210" to "Aarhus V",
+        "8220" to "Brabrand", "8230" to "Åbyhøj", "8240" to "Risskov",
+        "8250" to "Egå", "8260" to "Viby J", "8270" to "Højbjerg",
+        "8300" to "Odder", "8305" to "Samsø", "8310" to "Tranbjerg J",
+        "8320" to "Mårslet", "8330" to "Beder", "8340" to "Malling",
+        "8350" to "Hundslund", "8355" to "Solbjerg", "8361" to "Hasselager",
+        "8362" to "Hørning", "8370" to "Hadsten", "8380" to "Trige",
+        "8381" to "Tilst", "8382" to "Hinnerup", "8400" to "Ebeltoft",
+        "8410" to "Rønde", "8420" to "Knebel", "8444" to "Balle",
+        "8450" to "Hammel", "8462" to "Harlev J", "8464" to "Galten",
+        "8471" to "Sabro", "8472" to "Sporup", "8500" to "Grenaa",
+        "8520" to "Lystrup", "8530" to "Hjortshøj", "8541" to "Skødstrup",
+        "8543" to "Hornslet", "8544" to "Mørke", "8550" to "Ryomgård",
+        "8560" to "Kolind", "8570" to "Trustrup", "8581" to "Nimtofte",
+        "8585" to "Glesborg", "8586" to "Ørum Djurs", "8592" to "Anholt",
+        "8600" to "Silkeborg", "8620" to "Kjellerup", "8632" to "Lemming",
+        "8641" to "Sorring", "8643" to "Ans By", "8653" to "Them",
+        "8654" to "Bryrup", "8660" to "Skanderborg", "8670" to "Låsby",
+        "8680" to "Ry", "8700" to "Horsens", "8721" to "Daugård",
+        "8722" to "Hedensted", "8723" to "Løsning", "8732" to "Hovedgård",
+        "8740" to "Brædstrup", "8751" to "Gedved", "8752" to "Østbirk",
+        "8762" to "Flemming", "8763" to "Rask Mølle", "8765" to "Klovborg",
+        "8766" to "Nørre Snede", "8781" to "Stenderup", "8783" to "Hornsyld",
+        "8800" to "Viborg", "8830" to "Tjele", "8831" to "Løgstrup",
+        "8832" to "Skals", "8840" to "Rødkærsbro", "8850" to "Bjerringbro",
+        "8860" to "Ulstrup", "8870" to "Langå", "8881" to "Thorsø",
+        "8882" to "Fårvang", "8883" to "Gjern", "8900" to "Randers C",
+        "8920" to "Randers NV", "8930" to "Randers NØ", "8940" to "Randers SV",
+        "8950" to "Ørsted", "8960" to "Randers SØ", "8961" to "Allingåbro",
+        "8963" to "Auning", "8970" to "Havndal", "8981" to "Spentrup",
+        "8983" to "Gjerlev J", "8990" to "Fårup",
+
+        // Nordjylland
+        "9000" to "Aalborg", "9200" to "Aalborg SV", "9210" to "Aalborg SØ",
+        "9220" to "Aalborg Øst", "9230" to "Svenstrup J", "9240" to "Nibe",
+        "9260" to "Gistrup", "9270" to "Klarup", "9280" to "Storvorde",
+        "9293" to "Kongerslev", "9300" to "Sæby", "9310" to "Vodskov",
+        "9320" to "Hjallerup", "9330" to "Dronninglund", "9340" to "Asaa",
+        "9352" to "Dybvad", "9362" to "Gandrup", "9370" to "Hals",
+        "9380" to "Vestbjerg", "9381" to "Sulsted", "9382" to "Tylstrup",
+        "9400" to "Nørresundby", "9430" to "Vadum", "9440" to "Aabybro",
+        "9460" to "Brovst", "9480" to "Løkken", "9490" to "Pandrup",
+        "9492" to "Blokhus", "9493" to "Saltum", "9500" to "Hobro",
+        "9510" to "Arden", "9520" to "Skørping", "9530" to "Støvring",
+        "9541" to "Suldrup", "9550" to "Mariager", "9560" to "Hadsund",
+        "9574" to "Bælum", "9575" to "Terndrup", "9600" to "Aars",
+        "9610" to "Nørager", "9620" to "Aalestrup", "9631" to "Gedsted",
+        "9632" to "Møldrup", "9640" to "Farsø", "9670" to "Løgstør",
+        "9681" to "Ranum", "9690" to "Fjerritslev", "9700" to "Brønderslev",
+        "9740" to "Jerslev J", "9750" to "Østervrå", "9760" to "Vrå",
+        "9800" to "Hjørring", "9830" to "Tårs", "9850" to "Hirtshals",
+        "9870" to "Sindal", "9881" to "Bindslev", "9900" to "Frederikshavn",
+        "9940" to "Læsø", "9970" to "Strandby", "9981" to "Jerup",
+        "9982" to "Ålbæk", "9990" to "Skagen"
+    )
+
+    fun cityForPostalCode(postalCode: String): String? =
+        postalToCity[postalCode.trim()]
+
+    /**
+     * Converts ALL-CAPS Danish street or city names (e.g. "REBILD SKOVHUSEVEJ", "MØLDRUPVEJ")
+     * to natural Danish Title Case ("Rebild Skovhusevej", "Møldrupvej").
+     */
+    fun toDanishTitleCase(raw: String): String {
+        val cleaned = raw.trim().replace(Regex("\\s+"), " ")
+        if (cleaned.isEmpty()) return ""
+        return cleaned.split(" ").joinToString(" ") { token ->
+            token.split("-").joinToString("-") { part ->
+                if (part.isEmpty()) {
+                    ""
+                } else {
+                    val lower = part.lowercase(DANISH_LOCALE)
+                    lower.replaceFirstChar { ch -> ch.titlecase(DANISH_LOCALE) }
+                }
+            }
+        }
+    }
+}
