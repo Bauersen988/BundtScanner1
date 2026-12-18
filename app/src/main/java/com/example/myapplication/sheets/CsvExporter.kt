@@ -3,9 +3,23 @@ package com.example.myapplication.sheets
 import android.content.Context
 import android.content.Intent
 import androidx.core.content.FileProvider
+import com.example.myapplication.model.DeliverySession
 import java.io.File
 
 object CsvExporter {
+
+    /**
+     * Generates plain semicolon-separated CSV text for pasting directly into
+     * Multistop Navigation (combined street + postal code field, dynamic weekly
+     * delivery columns, exact bundle/stop order, and NO internal route number).
+     */
+    fun buildMultistopCsvText(session: DeliverySession): String {
+        val rows = session.toMultistopCsvRows()
+        if (rows.size <= 1) return ""
+        return rows.joinToString("\n") { row ->
+            row.joinToString(";") { cell -> escapeCsvCell(cell, ';') }
+        }
+    }
 
     fun buildCsvContent(rows: List<List<String>>, delimiter: Char = ','): String {
         val sb = StringBuilder()
@@ -25,12 +39,13 @@ object CsvExporter {
     fun createShareIntent(
         context: Context,
         tabName: String,
-        rows: List<List<String>>
+        rows: List<List<String>>,
+        delimiter: Char = ';'
     ): Intent {
         val exportsDir = File(context.cacheDir, "exports").apply { mkdirs() }
         val safeName = tabName.replace(Regex("""[^A-Za-z0-9ÆØÅæøå_-]+"""), "_").ifBlank { "levering" }
         val file = File(exportsDir, "$safeName.csv")
-        file.writeText(buildCsvContent(rows), Charsets.UTF_8)
+        file.writeText(buildCsvContent(rows, delimiter), Charsets.UTF_8)
 
         val uri = FileProvider.getUriForFile(
             context,

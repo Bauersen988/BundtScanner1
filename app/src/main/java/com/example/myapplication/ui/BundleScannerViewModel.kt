@@ -1,8 +1,7 @@
 package com.example.myapplication.ui
 
 import android.app.Application
-import android.app.PendingIntent
-import android.content.Intent
+import android.graphics.Bitmap
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -14,24 +13,39 @@ import com.example.myapplication.model.DeliveryRow
 import com.example.myapplication.model.DeliverySession
 import com.example.myapplication.model.ScannedBundle
 import com.example.myapplication.ocr.MlKitBundleScanner
-import com.example.myapplication.sheets.GoogleSheetsClient
-import com.example.myapplication.sheets.SheetsAuthResult
-import com.example.myapplication.sheets.SheetsExportResult
+import com.example.myapplication.ocr.NormalizedCropRect
+import com.example.myapplication.ocr.ScanMetadataOverride
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+/**
+ * Holds temporary state for an active guided multi-bundle camera scanning session.
+ * [routeNumber] is strictly internal metadata for organizing/tagging bundles and is
+ * never written into CSV exports.
+ */
+data class ActiveScanSession(
+    val routeNumber: String,
+    val postalCode: String,
+    val city: String,
+    val totalBundles: Int,
+    val currentBundleNumber: Int = 1,
+    val pendingRows: List<DeliveryRow> = emptyList(),
+    val pendingDetectedColumns: List<DeliveryColumn> = emptyList(),
+    val pendingRawOcrBlocks: List<String> = emptyList(),
+    val photosCapturedForCurrentBundle: Int = 0,
+    val lastPhotoExtractedCount: Int? = null,
+    val isShowingVerification: Boolean = false
+)
+
 data class BundleScannerUiState(
     val session: DeliverySession = DeliverySession(),
-    val spreadsheetUrlOrId: String = "",
-    val defaultNewspaperName: String = DeliveryColumn.DEFAULT_NEWSPAPER_NAME,
+    val activeScanSession: ActiveScanSession? = null,
+    val defaultNewspaperName: String = "",
     val isScanning: Boolean = false,
     val scanProgressText: String = "",
-    val isExporting: Boolean = false,
-    val pendingConsentIntent: PendingIntent? = null,
-    val lastExportResult: SheetsExportResult? = null,
     val snackbarMessage: String? = null,
     val errorMessage: String? = null
 )
@@ -40,12 +54,10 @@ class BundleScannerViewModel(application: Application) : AndroidViewModel(applic
 
     private val repo = AppPreferencesRepository(application)
     private val scanner = MlKitBundleScanner(application)
-    private val sheetsClient = GoogleSheetsClient(application)
 
     private val _uiState = MutableStateFlow(
         BundleScannerUiState(
             session = repo.loadSession(),
-            spreadsheetUrlOrId = repo.loadSpreadsheetUrlOrId(),
             defaultNewspaperName = repo.loadDefaultNewspaperName()
         )
     )
@@ -58,6 +70,313 @@ class BundleScannerViewModel(application: Application) : AndroidViewModel(applic
             state.copy(session = updated)
         }
     }
+
+    // --- Guided Multi-Bundle Camera Scanning Workflow ---
+
+    fun startGuidedScanSession(
+        routeNumber: String,
+        postalCode: String,
+        totalBundles: Int,
+        newspaperNames: List<String>,
+        includeAdsColumn: Boolean = true
+    ) {
+        val cleanRoute = routeNumber.trim()
+        val cleanPost = postalCode.trim()
+        val resolvedCity = DanishPostalCodes.cityForPostalCode(cleanPost).orEmpty()
+        val safeTotal = totalBundles.coerceAtLeast(1)
+
+        // Build exact weekly columns from the user's manually entered newspapers + optional Reklamesæt (R)
+        val cleanedNewspapers = newspaperNames.map { it.trim() }.filter { it.isNotEmpty() }
+        val configuredColumns = buildList {
+            cleanedNewspapers.forEachIndexed { idx, name ->
+                add(
+                    DeliveryColumn(
+                        id = if (idx == 0) DeliveryColumn.DEFAULT_NEWSPAPER_ID else "newspaper_${idx + 1}",
+                        name = name,
+                        kind = DeliveryColumnKind.NEWSPAPER,
+                        markerSymbol = "A"
+                    )
+                )
+            }
+            if (includeAdsColumn) {
+                add(
+                    DeliveryColumn(
+                        id = DeliveryColumn.DEFAULT_ADS_ID,
+                        name = DeliveryColumn.DEFAULT_ADS_NAME,
+                        kind = DeliveryColumnKind.ADS,
+                        markerSymbol = "R"
+                    )
+                )
+            }
+        }.ifEmpty { DeliveryColumn.defaults() }
+
+        updateSession { session ->
+            session.copy(columns = configuredColumns)
+        }
+
+        _uiState.update { state ->
+            state.copy(
+                activeScanSession = ActiveScanSession(
+                    routeNumber = cleanRoute,
+                    postalCode = cleanPost,
+                    city = resolvedCity,
+                    totalBundles = safeTotal,
+                    currentBundleNumber = 1,
+                    pendingDetectedColumns = configuredColumns
+                ),
+                errorMessage = null
+            )
+        }
+    }
+
+    fun captureCroppedPhotoForCurrentBundle(
+        rawBitmap: Bitmap,
+        rotationDegrees: Int,
+        previewWidth: Int,
+        previewHeight: Int,
+        overlayRect: NormalizedCropRect
+    ) {
+        val active = _uiState.value.activeScanSession
+        if (active == null) {
+            rawBitmap.recycle()
+            return
+        }
+
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isScanning = true,
+                    scanProgressText = "Aflæser adresseblok for bundt ${active.currentBundleNumber}/${active.totalBundles}...",
+                    errorMessage = null
+                )
+            }
+            try {
+                val currentColumns = _uiState.value.session.columns
+                val carryOverStreet = active.pendingRows
+                    .lastOrNull { it.streetName.isNotBlank() }
+                    ?.streetName
+                    .orEmpty()
+
+                val scanned = scanner.scanCroppedBitmap(
+                    rawBitmap = rawBitmap,
+                    rotationDegrees = rotationDegrees,
+                    previewWidth = previewWidth,
+                    previewHeight = previewHeight,
+                    overlayRect = overlayRect,
+                    columns = currentColumns,
+                    metadataOverride = ScanMetadataOverride(
+                        routeNumber = active.routeNumber,
+                        postalCode = active.postalCode,
+                        city = active.city,
+                        bundleNumber = active.currentBundleNumber,
+                        totalBundles = active.totalBundles,
+                        carryOverStreet = carryOverStreet,
+                        isCroppedAddressBlock = true,
+                        useStrictExistingColumns = true
+                    )
+                )
+
+                _uiState.update { state ->
+                    val latestActive = state.activeScanSession ?: return@update state.copy(
+                        isScanning = false,
+                        scanProgressText = ""
+                    )
+                    val updatedBlocks = if (scanned.rawOcrText.isNotBlank()) {
+                        latestActive.pendingRawOcrBlocks + "--- Foto ${latestActive.photosCapturedForCurrentBundle + 1} ---\n${scanned.rawOcrText}"
+                    } else {
+                        latestActive.pendingRawOcrBlocks
+                    }
+                    state.copy(
+                        isScanning = false,
+                        scanProgressText = "",
+                        activeScanSession = latestActive.copy(
+                            pendingRows = latestActive.pendingRows + scanned.rows,
+                            pendingDetectedColumns = currentColumns,
+                            pendingRawOcrBlocks = updatedBlocks,
+                            photosCapturedForCurrentBundle = latestActive.photosCapturedForCurrentBundle + 1,
+                            lastPhotoExtractedCount = scanned.rows.size
+                        ),
+                        snackbarMessage = if (scanned.rows.isNotEmpty()) {
+                            "+${scanned.rows.size} adresse(r) tilføjet til bundt ${latestActive.currentBundleNumber}/${latestActive.totalBundles}"
+                        } else {
+                            "Ingen adresser fundet i rammen — prøv at holde kameraet roligt og tættere på adresserne."
+                        }
+                    )
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isScanning = false,
+                        scanProgressText = "",
+                        errorMessage = "Kunne ikke aflæse billedet: ${e.message ?: "Ukendt fejl"}"
+                    )
+                }
+            } finally {
+                if (!rawBitmap.isRecycled) {
+                    rawBitmap.recycle()
+                }
+            }
+        }
+    }
+
+    fun openCurrentBundleVerification() {
+        _uiState.update { state ->
+            val active = state.activeScanSession ?: return@update state
+            state.copy(activeScanSession = active.copy(isShowingVerification = true))
+        }
+    }
+
+    fun dismissCurrentBundleVerification() {
+        _uiState.update { state ->
+            val active = state.activeScanSession ?: return@update state
+            state.copy(activeScanSession = active.copy(isShowingVerification = false))
+        }
+    }
+
+    fun updatePendingRow(updatedRow: DeliveryRow) {
+        _uiState.update { state ->
+            val active = state.activeScanSession ?: return@update state
+            state.copy(
+                activeScanSession = active.copy(
+                    pendingRows = active.pendingRows.map { row ->
+                        if (row.id == updatedRow.id) updatedRow else row
+                    }
+                )
+            )
+        }
+    }
+
+    fun togglePendingRowDelivery(rowId: String, columnId: String) {
+        _uiState.update { state ->
+            val active = state.activeScanSession ?: return@update state
+            state.copy(
+                activeScanSession = active.copy(
+                    pendingRows = active.pendingRows.map { row ->
+                        if (row.id != rowId) row
+                        else {
+                            val current = row.deliveries[columnId] == true
+                            row.copy(deliveries = row.deliveries + (columnId to !current))
+                        }
+                    }
+                )
+            )
+        }
+    }
+
+    fun deletePendingRow(rowId: String) {
+        _uiState.update { state ->
+            val active = state.activeScanSession ?: return@update state
+            state.copy(
+                activeScanSession = active.copy(
+                    pendingRows = active.pendingRows.filterNot { it.id == rowId }
+                )
+            )
+        }
+    }
+
+    fun addPendingManualRow(street: String, houseNumber: String) {
+        val currentSize = _uiState.value.activeScanSession?.pendingRows?.size ?: 0
+        insertPendingManualRowAt(currentSize, street, houseNumber)
+    }
+
+    fun insertPendingManualRowAt(index: Int, street: String, houseNumber: String) {
+        _uiState.update { state ->
+            val active = state.activeScanSession ?: return@update state
+            val defaultDeliveries = state.session.columns.associate { col ->
+                col.id to (col.kind == DeliveryColumnKind.NEWSPAPER)
+            }
+            val newRow = DeliveryRow(
+                streetName = street.trim(),
+                houseNumber = houseNumber.trim(),
+                postalCode = active.postalCode,
+                city = active.city,
+                deliveries = defaultDeliveries
+            )
+            val updatedList = active.pendingRows.toMutableList()
+            val safeIndex = index.coerceIn(0, updatedList.size)
+            updatedList.add(safeIndex, newRow)
+            state.copy(
+                activeScanSession = active.copy(
+                    pendingRows = updatedList
+                )
+            )
+        }
+    }
+
+    /**
+     * Confirms and saves the verified bundle into [DeliverySession], then either advances
+     * to the next bundle in the camera overlay or completes the scanning session.
+     *
+     * @return true if the final bundle was confirmed and the session is now complete.
+     */
+    fun confirmCurrentBundleAndAdvance(): Boolean {
+        val state = _uiState.value
+        val active = state.activeScanSession ?: return false
+
+        val normalizedRows = active.pendingRows.map { row ->
+            row.copy(
+                postalCode = row.postalCode.ifBlank { active.postalCode },
+                city = row.city.ifBlank { active.city }
+            )
+        }
+
+        val savedBundle = ScannedBundle(
+            routeNumber = active.routeNumber,
+            bundleNumber = active.currentBundleNumber,
+            totalBundles = active.totalBundles,
+            postalCode = active.postalCode,
+            city = active.city,
+            detectedColumns = active.pendingDetectedColumns,
+            rows = normalizedRows,
+            rawOcrText = active.pendingRawOcrBlocks.joinToString("\n\n")
+        )
+
+        updateSession { session ->
+            val mergedCols = mergeDetectedColumns(
+                existingSession = session,
+                newlyDetected = savedBundle.detectedColumns,
+                treatAsFreshIfEmpty = session.bundles.isEmpty()
+            )
+            session.copy(
+                columns = mergedCols,
+                bundles = session.bundles + savedBundle
+            )
+        }
+
+        val isLastBundle = active.currentBundleNumber >= active.totalBundles
+        if (isLastBundle) {
+            _uiState.update { current ->
+                current.copy(
+                    activeScanSession = null,
+                    snackbarMessage = "Alle ${active.totalBundles} bundter for rute ${active.routeNumber} er gemt (${normalizedRows.size} adresser i sidste bundt)!"
+                )
+            }
+            return true
+        } else {
+            val nextNumber = active.currentBundleNumber + 1
+            _uiState.update { current ->
+                current.copy(
+                    activeScanSession = active.copy(
+                        currentBundleNumber = nextNumber,
+                        pendingRows = emptyList(),
+                        pendingDetectedColumns = emptyList(),
+                        pendingRawOcrBlocks = emptyList(),
+                        photosCapturedForCurrentBundle = 0,
+                        lastPhotoExtractedCount = null,
+                        isShowingVerification = false
+                    ),
+                    snackbarMessage = "Bundt ${active.currentBundleNumber}/${active.totalBundles} gemt (${normalizedRows.size} adresser). Klar til bundt $nextNumber!"
+                )
+            }
+            return false
+        }
+    }
+
+    fun cancelGuidedScanSession() {
+        _uiState.update { it.copy(activeScanSession = null) }
+    }
+
+    // --- Gallery Import Scanning ---
 
     fun scanImages(uris: List<Uri>) {
         if (uris.isEmpty()) return
@@ -92,32 +411,11 @@ class BundleScannerViewModel(application: Application) : AndroidViewModel(applic
                     .distinctBy { it.id }
 
                 updateSession { session ->
-                    // Merge detected symbol columns into the session while preserving user-defined names
-                    val mergedColumns = if (allDetectedCols.isNotEmpty()) {
-                        val existingById = session.columns.associateBy { it.id }
-                        if (session.bundles.isEmpty()) {
-                            // Fresh scan: start with the exact columns detected on the label
-                            // (keeping any names the user already customized before scanning)
-                            val fromScan = allDetectedCols.map { detected ->
-                                existingById[detected.id]?.copy(markerSymbol = detected.markerSymbol)
-                                    ?: detected
-                            }
-                            val extraUserAdded = session.columns.filter { col ->
-                                fromScan.none { it.id == col.id } &&
-                                    col.id != DeliveryColumn.DEFAULT_NEWSPAPER_ID &&
-                                    col.id != DeliveryColumn.DEFAULT_ADS_ID
-                            }
-                            fromScan + extraUserAdded
-                        } else {
-                            // Subsequent bundle in same week: keep existing columns and add any newly seen columns
-                            val existingIds = session.columns.map { it.id }.toSet()
-                            val newCols = allDetectedCols.filter { it.id !in existingIds }
-                            session.columns + newCols
-                        }
-                    } else {
-                        session.columns
-                    }
-
+                    val mergedColumns = mergeDetectedColumns(
+                        existingSession = session,
+                        newlyDetected = allDetectedCols,
+                        treatAsFreshIfEmpty = session.bundles.isEmpty()
+                    )
                     session.copy(
                         columns = mergedColumns,
                         bundles = session.bundles + newlyScanned
@@ -145,6 +443,30 @@ class BundleScannerViewModel(application: Application) : AndroidViewModel(applic
                     )
                 }
             }
+        }
+    }
+
+    private fun mergeDetectedColumns(
+        existingSession: DeliverySession,
+        newlyDetected: List<DeliveryColumn>,
+        treatAsFreshIfEmpty: Boolean
+    ): List<DeliveryColumn> {
+        if (newlyDetected.isEmpty()) return existingSession.columns
+        val existingById = existingSession.columns.associateBy { it.id }
+        return if (treatAsFreshIfEmpty) {
+            val fromScan = newlyDetected.map { detected ->
+                existingById[detected.id]?.copy(markerSymbol = detected.markerSymbol) ?: detected
+            }
+            val extraUserAdded = existingSession.columns.filter { col ->
+                fromScan.none { it.id == col.id } &&
+                    col.id != DeliveryColumn.DEFAULT_NEWSPAPER_ID &&
+                    col.id != DeliveryColumn.DEFAULT_ADS_ID
+            }
+            fromScan + extraUserAdded
+        } else {
+            val existingIds = existingSession.columns.map { it.id }.toSet()
+            val newCols = newlyDetected.filter { it.id !in existingIds }
+            existingSession.columns + newCols
         }
     }
 
@@ -339,15 +661,10 @@ class BundleScannerViewModel(application: Application) : AndroidViewModel(applic
         }
     }
 
-    // --- Settings & Export ---
+    // --- Settings ---
 
     fun updateCustomTabName(tabName: String) {
         updateSession { it.copy(customTabName = tabName) }
-    }
-
-    fun updateSpreadsheetUrlOrId(value: String) {
-        repo.saveSpreadsheetUrlOrId(value)
-        _uiState.update { it.copy(spreadsheetUrlOrId = value) }
     }
 
     fun updateDefaultNewspaperName(name: String) {
@@ -371,104 +688,9 @@ class BundleScannerViewModel(application: Application) : AndroidViewModel(applic
         }
         _uiState.update {
             it.copy(
-                lastExportResult = null,
+                activeScanSession = null,
                 snackbarMessage = "Startede en ny ugeliste."
             )
-        }
-    }
-
-    fun beginGoogleSheetsExport() {
-        val state = _uiState.value
-        if (state.session.combinedRows.isEmpty()) {
-            _uiState.update { it.copy(errorMessage = "Scan mindst én bundtoverligger før eksport.") }
-            return
-        }
-        if (GoogleSheetsClient.extractSpreadsheetId(state.spreadsheetUrlOrId) == null) {
-            _uiState.update {
-                it.copy(
-                    errorMessage = "Indsæt først linket til dit Google Sheet eller regneark-ID under fanen Google Sheets."
-                )
-            }
-            return
-        }
-
-        viewModelScope.launch {
-            _uiState.update { it.copy(isExporting = true, errorMessage = null, lastExportResult = null) }
-            when (val auth = sheetsClient.requestAuthorization()) {
-                is SheetsAuthResult.Authorized -> {
-                    performExportWithToken(auth.accessToken)
-                }
-                is SheetsAuthResult.NeedsConsent -> {
-                    _uiState.update {
-                        it.copy(
-                            isExporting = false,
-                            pendingConsentIntent = auth.pendingIntent
-                        )
-                    }
-                }
-                is SheetsAuthResult.Error -> {
-                    _uiState.update {
-                        it.copy(
-                            isExporting = false,
-                            errorMessage = auth.message
-                        )
-                    }
-                }
-            }
-        }
-    }
-
-    fun onConsentIntentLaunched() {
-        _uiState.update { it.copy(pendingConsentIntent = null) }
-    }
-
-    fun onGoogleConsentResult(resultCodeOk: Boolean, data: Intent?) {
-        if (!resultCodeOk) {
-            _uiState.update { it.copy(snackbarMessage = "Google-login blev annulleret.") }
-            return
-        }
-        when (val auth = sheetsClient.parseAuthorizationIntent(data)) {
-            is SheetsAuthResult.Authorized -> {
-                viewModelScope.launch {
-                    _uiState.update { it.copy(isExporting = true, errorMessage = null) }
-                    performExportWithToken(auth.accessToken)
-                }
-            }
-            is SheetsAuthResult.Error -> {
-                _uiState.update { it.copy(errorMessage = auth.message) }
-            }
-            is SheetsAuthResult.NeedsConsent -> {
-                _uiState.update { it.copy(pendingConsentIntent = auth.pendingIntent) }
-            }
-        }
-    }
-
-    private suspend fun performExportWithToken(accessToken: String) {
-        val state = _uiState.value
-        val tabName = state.session.suggestedTabName()
-        val rows = state.session.toSpreadsheetRows()
-        runCatching {
-            sheetsClient.exportToNewTab(
-                accessToken = accessToken,
-                spreadsheetIdOrUrl = state.spreadsheetUrlOrId,
-                requestedTabName = tabName,
-                rows = rows
-            )
-        }.onSuccess { result ->
-            _uiState.update {
-                it.copy(
-                    isExporting = false,
-                    lastExportResult = result,
-                    snackbarMessage = "Oprettede fanen \"${result.tabName}\" med ${result.rowCount} adresser!"
-                )
-            }
-        }.onFailure { error ->
-            _uiState.update {
-                it.copy(
-                    isExporting = false,
-                    errorMessage = error.message ?: "Eksport til Google Sheets mislykkedes."
-                )
-            }
         }
     }
 

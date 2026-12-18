@@ -14,13 +14,6 @@ class AppPreferencesRepository(context: Context) {
 
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
-    fun loadSpreadsheetUrlOrId(): String =
-        prefs.getString(KEY_SPREADSHEET_URL, "").orEmpty()
-
-    fun saveSpreadsheetUrlOrId(value: String) {
-        prefs.edit { putString(KEY_SPREADSHEET_URL, value.trim()) }
-    }
-
     fun loadDefaultNewspaperName(): String =
         prefs.getString(KEY_DEFAULT_NEWSPAPER_NAME, "").orEmpty()
 
@@ -183,7 +176,6 @@ class AppPreferencesRepository(context: Context) {
 
     companion object {
         private const val PREFS_NAME = "bundt_scanner_prefs"
-        private const val KEY_SPREADSHEET_URL = "spreadsheet_url_or_id"
         private const val KEY_DEFAULT_NEWSPAPER_NAME = "default_newspaper_name"
         private const val KEY_SESSION_JSON = "current_session_json"
     }

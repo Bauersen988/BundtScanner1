@@ -1,36 +1,44 @@
 package com.example.myapplication.ui.screens
 
-import android.content.Intent
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.OpenInNew
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.CloudUpload
-import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -40,193 +48,121 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.core.net.toUri
+import com.example.myapplication.BuildConfig
 import com.example.myapplication.model.DeliverySession
-import com.example.myapplication.sheets.GoogleSheetsClient
-import com.example.myapplication.sheets.SheetsExportResult
+import com.example.myapplication.sheets.CsvExporter
 import com.example.myapplication.ui.theme.SheetTeal
 
 @Composable
 fun ExportSheetsTab(
     session: DeliverySession,
-    spreadsheetUrlOrId: String,
     defaultNewspaperName: String,
-    isExporting: Boolean,
-    lastExportResult: SheetsExportResult?,
-    onSpreadsheetUrlChange: (String) -> Unit,
     onCustomTabNameChange: (String) -> Unit,
     onDefaultNewspaperNameChange: (String) -> Unit,
-    onExportToGoogleSheets: () -> Unit,
     onShareCsv: () -> Unit,
+    onCsvCopied: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val tableRows = remember(session) { session.toSpreadsheetRows() }
-    val extractedId = remember(spreadsheetUrlOrId) {
-        GoogleSheetsClient.extractSpreadsheetId(spreadsheetUrlOrId)
-    }
-    var showSetupHelp by remember { mutableStateOf(false) }
+    val multistopCsvText = remember(session) { CsvExporter.buildMultistopCsvText(session) }
+    var showPrivacyDialog by remember { mutableStateOf(false) }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Google Sheets-destination
+        // Kopiér CSV-tekst til Multistop Navigation
         item {
-            Card(modifier = Modifier.fillMaxWidth()) {
+            Card(
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                ),
+                modifier = Modifier.fillMaxWidth()
+            ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text(
-                        text = "Google Sheets-destination",
+                        text = "CSV-tekst til Multistop Navigation",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "Indsæt linket til dit samlede Google Sheet én gang. Hver ugentlig eksport tilføjer en ny fane med alle bundter samlet i den præcise leveringsrækkefølge.",
+                        text = if (session.combinedRows.isEmpty()) {
+                            "Scan bundter for at generere semikolon-separeret CSV-tekst klar til indklistring."
+                        } else {
+                            "${session.combinedRows.size} stop • ${session.columns.size} leveringskolonne(r) • semikolon-separeret (uden rutenummer)"
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
 
-                    OutlinedTextField(
-                        value = spreadsheetUrlOrId,
-                        onValueChange = onSpreadsheetUrlChange,
-                        label = { Text("Google Sheet-link eller regneark-ID") },
-                        placeholder = { Text("https://docs.google.com/spreadsheets/d/...") },
-                        supportingText = {
-                            if (spreadsheetUrlOrId.isBlank()) {
-                                Text("Åbn dit Google Sheet i en browser og kopiér linket")
-                            } else if (extractedId != null) {
-                                Text("Gyldigt regneark-ID fundet: ${extractedId.take(14)}…")
-                            } else {
-                                Text(
-                                    "Kunne ikke finde et gyldigt regneark-ID i teksten",
-                                    color = MaterialTheme.colorScheme.error
-                                )
+                    if (multistopCsvText.isNotBlank()) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surface,
+                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 110.dp, max = 230.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .verticalScroll(rememberScrollState())
+                                    .horizontalScroll(rememberScrollState())
+                                    .padding(10.dp)
+                            ) {
+                                SelectionContainer {
+                                    Text(
+                                        text = multistopCsvText,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontFamily = FontFamily.Monospace
+                                    )
+                                }
                             }
-                        },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-
-                    OutlinedTextField(
-                        value = session.customTabName,
-                        onValueChange = onCustomTabNameChange,
-                        label = { Text("Navn på ny fane (valgfri)") },
-                        placeholder = { Text(session.suggestedTabName()) },
-                        supportingText = {
-                            Text("Opretter fanen: \"${session.suggestedTabName()}\"")
-                        },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-
-                    OutlinedTextField(
-                        value = defaultNewspaperName,
-                        onValueChange = onDefaultNewspaperNameChange,
-                        label = { Text("Valgfrit standardnavn for kolonne D (Avis 1)") },
-                        placeholder = { Text("Lad stå tom for \"Avis 1\"") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            }
-        }
-
-        // Eksportknapper
-        item {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Button(
-                    onClick = onExportToGoogleSheets,
-                    enabled = !isExporting && session.combinedRows.isNotEmpty() && extractedId != null,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    if (isExporting) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.onPrimary
-                        )
-                        Spacer(Modifier.width(10.dp))
-                        Text("Opretter fane i Google Sheets...")
-                    } else {
-                        Icon(Icons.Default.CloudUpload, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("Eksporter ${session.combinedRows.size} stop til Google Sheets")
+                        }
                     }
-                }
 
-                OutlinedButton(
-                    onClick = onShareCsv,
-                    enabled = session.combinedRows.isNotEmpty(),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("Del som CSV (offline backup)")
-                }
-            }
-        }
-
-        // Bekræftelse på seneste eksport
-        lastExportResult?.let { result ->
-            item {
-                Card(
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.primaryContainer
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(
-                                Icons.Default.CheckCircle,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary
-                            )
-                            Text(
-                                text = "Eksporteret til \"${result.tabName}\"",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                        Text(
-                            text = "${result.rowCount} rækker skrevet til ${result.spreadsheetTitle}.",
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                        OutlinedButton(
+                        Button(
                             onClick = {
-                                val intent = Intent(Intent.ACTION_VIEW, result.sheetUrl.toUri())
-                                context.startActivity(intent)
-                            }
+                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                clipboard.setPrimaryClip(ClipData.newPlainText("Multistop CSV", multistopCsvText))
+                                onCsvCopied("CSV kopieret til udklipsholder")
+                            },
+                            enabled = multistopCsvText.isNotBlank(),
+                            modifier = Modifier.weight(1.2f)
                         ) {
-                            Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Kopiér CSV", fontWeight = FontWeight.SemiBold)
+                        }
+                        OutlinedButton(
+                            onClick = onShareCsv,
+                            enabled = session.combinedRows.isNotEmpty(),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Åbn i Google Sheets")
+                            Text("Del CSV-fil")
                         }
                     }
                 }
             }
         }
 
-        // Forhåndsvisning af regneark
+        // Forhåndsvisning af tabel
         item {
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(
@@ -242,7 +178,7 @@ fun ExportSheetsTab(
                     )
                     if (tableRows.size <= 1) {
                         Text(
-                            text = "Scan bundtoverliggere for at se rækkerne, der skrives til Google Sheets.",
+                            text = "Scan bundtoverliggere for at se adresser og leveringskolonner her.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -253,7 +189,46 @@ fun ExportSheetsTab(
             }
         }
 
-        // Hjælp til Google Cloud OAuth-opsætning
+        // Indstillinger for filnavn og standardavis
+        item {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        text = "Eksportindstillinger",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+
+                    OutlinedTextField(
+                        value = session.customTabName,
+                        onValueChange = onCustomTabNameChange,
+                        label = { Text("Filnavn ved CSV-deling (valgfri)") },
+                        placeholder = { Text(session.suggestedTabName()) },
+                        supportingText = {
+                            Text("Standard filnavn: \"${session.suggestedTabName()}.csv\"")
+                        },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    OutlinedTextField(
+                        value = defaultNewspaperName,
+                        onValueChange = onDefaultNewspaperNameChange,
+                        label = { Text("Valgfrit standardnavn for Avis 1") },
+                        placeholder = { Text("f.eks. Vores samfund") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+        }
+
+        // Privatliv & Om appen
         item {
             Card(
                 colors = CardDefaults.cardColors(
@@ -265,7 +240,7 @@ fun ExportSheetsTab(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -276,32 +251,70 @@ fun ExportSheetsTab(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(Icons.Default.Info, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
                             Text(
-                                text = "Opsætning af Google Cloud",
+                                text = "100% offline • Privatliv",
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.SemiBold
                             )
                         }
-                        OutlinedButton(onClick = { showSetupHelp = !showSetupHelp }) {
-                            Text(if (showSetupHelp) "Skjul" else "Vis trin")
+                        TextButton(onClick = { showPrivacyDialog = true }) {
+                            Text("Privatlivspolitik")
                         }
                     }
-                    if (showSetupHelp) {
-                        Text(
-                            text = "1. Åbn Google Cloud Console og opret/vælg et projekt.\n" +
-                                "2. Aktivér \"Google Sheets API\".\n" +
-                                "3. Opsæt OAuth Consent Screen (External -> tilføj din Google-konto som testbruger).\n" +
-                                "4. Opret et Android OAuth 2.0 Client ID med:\n" +
-                                "   • Pakkenavn: ${context.packageName}\n" +
-                                "   • SHA-1-fingeraftryk fra `./gradlew signingReport`\n" +
-                                "Se GOOGLE_SHEETS_SETUP.md i projektmappen for fuld guide.",
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                    }
+                    Text(
+                        text = "Alle billeder og adresser behandles udelukkende lokalt på din telefon uden internetforbindelse. Ingen data indsamles eller deles med tredjeparter.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = "BundtScanner v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
         }
+    }
+
+    if (showPrivacyDialog) {
+        AlertDialog(
+            onDismissRequest = { showPrivacyDialog = false },
+            title = { Text("Privatlivspolitik — BundtScanner") },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "BundtScanner indsamler, gemmer eksternt eller videresender INGEN persondata.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = "• Kamera & billeder: Kameraet bruges udelukkende til at tage fotos af bundtoverliggere og aflæse tekst lokalt på enheden med ML Kit. Fotos sendes aldrig til en server og gemmes ikke permanent.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Text(
+                        text = "• Lokal lagring: Dine scannede leveringslister og indstillinger gemmes kun lokalt på din telefon, indtil du nulstiller dem med \"Start ny uge\" eller afinstallerer appen.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Text(
+                        text = "• Eksport: Når du trykker \"Kopiér CSV\" eller \"Del CSV-fil\", vælger du selv, hvilken app du vil indsætte eller dele teksten i.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Text(
+                        text = "• Ingen sporing eller reklamer: Appen indeholder ingen analyseværktøjer, reklamer eller internetadgang.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showPrivacyDialog = false }) {
+                    Text("Luk")
+                }
+            }
+        )
     }
 }
 
@@ -315,7 +328,6 @@ private fun SpreadsheetPreviewTable(rows: List<List<String>>) {
             .fillMaxWidth()
             .horizontalScroll(rememberScrollState())
     ) {
-        // Grøn/teal overskriftsrække ligesom brugerens Google Sheet
         Row(
             modifier = Modifier
                 .background(SheetTeal)

@@ -43,6 +43,23 @@ data class OcrDocument(
 )
 
 /**
+ * Optional metadata supplied by the user's active scanning session.
+ * When [isCroppedAddressBlock] is true, the image is already tightly cropped to the
+ * address frame so header parsing is bypassed and [postalCode]/[city]/[carryOverStreet]
+ * are applied directly to every extracted address row.
+ */
+data class ScanMetadataOverride(
+    val routeNumber: String = "",
+    val postalCode: String = "",
+    val city: String = "",
+    val bundleNumber: Int = 0,
+    val totalBundles: Int = 0,
+    val carryOverStreet: String = "",
+    val isCroppedAddressBlock: Boolean = false,
+    val useStrictExistingColumns: Boolean = false
+)
+
+/**
  * Spatial parser tailored for Danish FK Distribution "Bundtoverligger" bundle labels.
  *
  * Detects how many delivery columns exist to the right of the addresses by clustering
@@ -94,7 +111,8 @@ object BundleLabelParser {
 
     fun parse(
         document: OcrDocument,
-        existingColumns: List<DeliveryColumn> = DeliveryColumn.defaults()
+        existingColumns: List<DeliveryColumn> = DeliveryColumn.defaults(),
+        metadataOverride: ScanMetadataOverride? = null
     ): ScannedBundle {
         val docLeft = document.lines.minOfOrNull { it.box.left } ?: 0f
         val docRight = document.lines.maxOfOrNull { it.box.right } ?: max(1f, document.width)
@@ -111,32 +129,56 @@ object BundleLabelParser {
                 "[$xPct%,$yPct%] ${line.text}"
             }
 
+        val isCropped = metadataOverride?.isCroppedAddressBlock == true
+
         if (document.lines.isEmpty()) {
-            return ScannedBundle(rawOcrText = rawText)
+            val overridePost = metadataOverride?.postalCode?.trim().orEmpty()
+            val overrideCity = metadataOverride?.city?.trim()?.ifBlank {
+                DanishPostalCodes.cityForPostalCode(overridePost).orEmpty()
+            }.orEmpty()
+            return ScannedBundle(
+                routeNumber = metadataOverride?.routeNumber?.trim().orEmpty(),
+                bundleNumber = metadataOverride?.bundleNumber ?: 0,
+                totalBundles = metadataOverride?.totalBundles ?: 0,
+                postalCode = overridePost,
+                city = overrideCity,
+                rawOcrText = rawText
+            )
         }
 
         val docTop = document.lines.minOf { it.box.top }
         val docBottom = document.lines.maxOf { it.box.bottom }
         val labelHeight = max(1f, docBottom - docTop)
 
-        // 1. Parse header metadata from upper portion of the label
-        val headerCutoffY = findHeaderCutoffY(document.lines, docTop, labelHeight)
-        val headerLines = document.lines.filter { it.box.centerY <= headerCutoffY + labelHeight * 0.03f }
+        // 1. Parse header metadata unless the image is already cropped strictly to the address block
+        val headerCutoffY = if (isCropped) {
+            docTop - 1f
+        } else {
+            findHeaderCutoffY(document.lines, docTop, labelHeight)
+        }
+        val headerLines = if (isCropped) {
+            emptyList()
+        } else {
+            document.lines.filter { it.box.centerY <= headerCutoffY + labelHeight * 0.03f }
+        }
 
-        val bundlePair = parseBundleNumber(headerLines, docTop, labelHeight)
-        val bundleNumber = bundlePair.first
-        val totalBundles = bundlePair.second
-        val weightKg = parseWeight(headerLines)
-        val postalCityPair = parsePostalCodeAndCity(headerLines, labelHeight)
-        val postalCode = postalCityPair.first
+        val bundlePair = if (isCropped) 0 to 0 else parseBundleNumber(headerLines, docTop, labelHeight)
+        val bundleNumber = metadataOverride?.bundleNumber?.takeIf { it > 0 } ?: bundlePair.first
+        val totalBundles = metadataOverride?.totalBundles?.takeIf { it > 0 } ?: bundlePair.second
+        val weightKg = if (isCropped) "" else parseWeight(headerLines)
+        val postalCityPair = if (isCropped) "" to "" else parsePostalCodeAndCity(headerLines, labelHeight)
+        val postalCode = metadataOverride?.postalCode?.trim()?.takeIf { it.isNotBlank() }
+            ?: postalCityPair.first
         val labelCity = postalCityPair.second
-        val resolvedCity = DanishPostalCodes.cityForPostalCode(postalCode)
+        val resolvedCity = metadataOverride?.city?.trim()?.takeIf { it.isNotBlank() }
+            ?: DanishPostalCodes.cityForPostalCode(postalCode)
             ?: labelCity.takeIf { it.isNotBlank() }?.let { DanishPostalCodes.toDanishTitleCase(it) }
             ?: ""
-        val routeNumber = parseRouteNumber(headerLines, labelHeight)
-        val expectedNewspapers = parseSummaryCount(headerLines, listOf("AVIS TIL BUNDT", "HVER AVIS TIL BUNDT"))
-        val expectedAds = parseSummaryCount(headerLines, listOf("REKLAMESÆT I BUNDT", "REKLAMESAET I BUNDT", "REKLAMES"))
-        val expectedDistinct = parseSummaryCount(headerLines, listOf("FORSKELLIGE AVISER"))
+        val routeNumber = metadataOverride?.routeNumber?.trim()?.takeIf { it.isNotBlank() }
+            ?: if (isCropped) "" else parseRouteNumber(headerLines, labelHeight)
+        val expectedNewspapers = if (isCropped) null else parseSummaryCount(headerLines, listOf("AVIS TIL BUNDT", "HVER AVIS TIL BUNDT"))
+        val expectedAds = if (isCropped) null else parseSummaryCount(headerLines, listOf("REKLAMESÆT I BUNDT", "REKLAMESAET I BUNDT", "REKLAMES"))
+        val expectedDistinct = if (isCropped) null else parseSummaryCount(headerLines, listOf("FORSKELLIGE AVISER"))
 
         // 2. Collect table words below the header
         val tableWords = extractTableWords(
@@ -144,18 +186,28 @@ object BundleLabelParser {
             headerCutoffY = headerCutoffY
         )
 
-        // 3. Determine accurate table horizontal bounds (anchoring on header landmarks when present)
-        val tableBounds = computeTableHorizontalBounds(document.lines, headerLines, tableWords)
+        // 3. Determine accurate table horizontal bounds
+        val tableBounds = if (isCropped) {
+            val minX = tableWords.minOfOrNull { it.box.left } ?: docLeft
+            val maxX = tableWords.maxOfOrNull { it.box.right } ?: docRight
+            minX to maxX
+        } else {
+            computeTableHorizontalBounds(document.lines, headerLines, tableWords)
+        }
         val tableLeft = tableBounds.first
         val tableRight = tableBounds.second
         val tableWidth = max(1f, tableRight - tableLeft)
 
-        val bandCount = detectBandCount(headerLines, tableWords, tableLeft, tableWidth)
+        val bandCount = if (isCropped) {
+            detectBandCountForCrop(tableWords, tableLeft, tableWidth)
+        } else {
+            detectBandCount(headerLines, tableWords, tableLeft, tableWidth)
+        }
         val bandWidth = tableWidth / bandCount
 
         // 4. First pass across bands (0 -> 1 -> 2): extract address stops + raw marker hits
         val rawStops = mutableListOf<RawStop>()
-        var currentStreet = ""
+        var currentStreet = metadataOverride?.carryOverStreet?.trim().orEmpty()
 
         for (bandIndex in 0 until bandCount) {
             val bandLeft = tableLeft + bandIndex * bandWidth
@@ -176,23 +228,35 @@ object BundleLabelParser {
                 wordsInBand = wordsInBand,
                 bandLeft = bandLeft,
                 bandWidth = bandWidth,
-                initialStreet = currentStreet
+                initialStreet = currentStreet,
+                isCroppedAddressBlock = isCropped
             )
             currentStreet = bandResult.endingStreet
             rawStops += bandResult.stops
         }
 
-        // 5. Discover how many marker columns exist to the right of the addresses
-        val resolvedSlots = detectAndResolveColumns(
-            rawStops = rawStops,
-            expectedDistinctNewspapers = expectedDistinct,
-            existingColumns = existingColumns
-        )
+        // 5. Resolve delivery columns: either strictly use the user's configured week columns
+        // or auto-detect columns from marker X-positions.
+        val useStrictCols = metadataOverride?.useStrictExistingColumns == true && existingColumns.isNotEmpty()
+        val resolvedSlots = if (useStrictCols) {
+            resolveStrictUserColumns(rawStops, existingColumns)
+        } else {
+            detectAndResolveColumns(
+                rawStops = rawStops,
+                expectedDistinctNewspapers = expectedDistinct,
+                existingColumns = existingColumns
+            )
+        }
         val detectedColumns = resolvedSlots.map { it.column }
 
         // 6. Map each stop's marker hits to the resolved columns
         val parsedRows = rawStops.map { stop ->
-            val deliveries = mapStopHitsToDeliveries(stop, resolvedSlots, existingColumns)
+            val deliveries = mapStopHitsToDeliveries(
+                stop = stop,
+                resolvedSlots = resolvedSlots,
+                existingColumns = existingColumns,
+                strictUserColumns = useStrictCols
+            )
             DeliveryRow(
                 streetName = stop.streetName,
                 houseNumber = stop.houseNumber,
@@ -258,11 +322,29 @@ object BundleLabelParser {
         wordsInBand: List<OcrWord>,
         bandLeft: Float,
         bandWidth: Float,
-        initialStreet: String
+        initialStreet: String,
+        isCroppedAddressBlock: Boolean = false
     ): BandExtractResult {
+        val safeBandW = max(1f, bandWidth)
+        // In cropped address-block mode, adapt the address/marker split dynamically to the framed region
+        val markerSplitX = if (isCroppedAddressBlock) {
+            val rightPureMarkers = wordsInBand.filter { word ->
+                val lx = (word.box.centerX - bandLeft) / safeBandW
+                lx >= 0.42f && isPureMarkerText(word.text) && word.text.trim().uppercase() !in ACCESS_CODES
+            }
+            if (rightPureMarkers.isNotEmpty()) {
+                val minMarkerLeft = rightPureMarkers.minOf { (it.box.left - bandLeft) / safeBandW }
+                (minMarkerLeft - 0.03f).coerceIn(0.42f, 0.72f)
+            } else {
+                0.54f
+            }
+        } else {
+            0.54f
+        }
+
         val leftCandidates = wordsInBand.filter {
-            val lx = (it.box.centerX - bandLeft) / max(1f, bandWidth)
-            lx < 0.56f && !isPureMarkerText(it.text)
+            val lx = (it.box.centerX - bandLeft) / safeBandW
+            lx < markerSplitX + 0.02f && !isPureMarkerText(it.text)
         }
         val heights = (leftCandidates.ifEmpty { wordsInBand })
             .map { it.box.height }
@@ -275,9 +357,9 @@ object BundleLabelParser {
         val verticalMarkerSpans = mutableListOf<OcrWord>()
 
         for (word in wordsInBand) {
-            val localX = (word.box.centerX - bandLeft) / max(1f, bandWidth)
+            val localX = (word.box.centerX - bandLeft) / safeBandW
             val cleaned = word.text.trim()
-            val isMarkerZone = localX >= 0.54f
+            val isMarkerZone = localX >= markerSplitX
             val isPureMarker = isPureMarkerText(cleaned)
 
             if (isMarkerZone) {
@@ -638,16 +720,128 @@ object BundleLabelParser {
         }
     }
 
+    /**
+     * Maps the user's manually configured weekly columns (e.g. ["Vores samfund", "Specialavis"] + "Reklamesæt")
+     * onto evenly-spaced physical X-slots inferred from observed A/R marker coordinates in this scan,
+     * eliminating phantom extra columns caused by OCR noise or partial crops.
+     */
+    private fun resolveStrictUserColumns(
+        rawStops: List<RawStop>,
+        userColumns: List<DeliveryColumn>
+    ): List<ResolvedColumnSlot> {
+        val allHits = rawStops.flatMap { it.hits }
+        val aHitsX = allHits.filter { it.symbol == 'A' }.map { it.localX }.sorted()
+        val rHitsX = allHits.filter { it.symbol == 'R' }.map { it.localX }.sorted()
+
+        val newspaperCols = userColumns.filter { it.kind != DeliveryColumnKind.ADS }
+        val adsCols = userColumns.filter { it.kind == DeliveryColumnKind.ADS }
+
+        val rMeanX = if (rHitsX.isNotEmpty()) rHitsX.average().toFloat() else 0.80f
+
+        // Compute expected evenly-spaced X centers for the N user-defined newspaper columns
+        val newspaperSlotXs: List<Float> = when (newspaperCols.size) {
+            0 -> emptyList()
+            1 -> {
+                val center = if (aHitsX.isNotEmpty()) aHitsX.average().toFloat() else (rMeanX - 0.06f)
+                listOf(center)
+            }
+            else -> {
+                val minA = if (aHitsX.size >= 2) {
+                    aHitsX[(aHitsX.size * 0.05f).toInt().coerceIn(0, aHitsX.lastIndex)]
+                } else {
+                    (rMeanX - 0.055f * newspaperCols.size).coerceAtLeast(0.55f)
+                }
+                val maxA = if (aHitsX.size >= 2) {
+                    aHitsX[(aHitsX.size * 0.95f).toInt().coerceIn(0, aHitsX.lastIndex)]
+                } else {
+                    (rMeanX - 0.055f).coerceAtLeast(minA + 0.05f)
+                }
+                val span = max(maxA - minA, 0.045f * (newspaperCols.size - 1))
+                val step = span / (newspaperCols.size - 1)
+                List(newspaperCols.size) { idx -> minA + idx * step }
+            }
+        }
+
+        val newspaperSlotById = newspaperCols.mapIndexed { idx, col ->
+            col.id to ResolvedColumnSlot(
+                column = col,
+                meanLocalX = newspaperSlotXs[idx],
+                symbol = 'A'
+            )
+        }.toMap()
+
+        val adsSlotById = adsCols.mapIndexed { idx, col ->
+            col.id to ResolvedColumnSlot(
+                column = col,
+                meanLocalX = rMeanX + idx * 0.05f,
+                symbol = 'R'
+            )
+        }.toMap()
+
+        return userColumns.mapNotNull { col ->
+            newspaperSlotById[col.id] ?: adsSlotById[col.id]
+        }
+    }
+
     private fun mapStopHitsToDeliveries(
         stop: RawStop,
         resolvedSlots: List<ResolvedColumnSlot>,
-        existingColumns: List<DeliveryColumn>
+        existingColumns: List<DeliveryColumn>,
+        strictUserColumns: Boolean = false
     ): Map<String, Boolean> {
-        val allColIds = (existingColumns.map { it.id } + resolvedSlots.map { it.column.id }).distinct()
+        val allColIds = if (strictUserColumns) {
+            existingColumns.map { it.id }
+        } else {
+            (existingColumns.map { it.id } + resolvedSlots.map { it.column.id }).distinct()
+        }
         val deliveries = allColIds.associateWith { false }.toMutableMap()
 
         val adsSlot = resolvedSlots.firstOrNull { it.column.kind == DeliveryColumnKind.ADS }
         val nonAdsSlots = resolvedSlots.filter { it.column.kind != DeliveryColumnKind.ADS }
+
+        if (strictUserColumns) {
+            // In strict user-column mode, ignore stray non-A/non-R OCR artifacts from grid lines
+            val aHits = stop.hits.filter { it.symbol == 'A' }.sortedBy { it.localX }
+            val hasR = stop.hits.any { it.symbol == 'R' } || stop.namedAds
+
+            if (hasR && adsSlot != null) {
+                deliveries[adsSlot.column.id] = true
+            }
+
+            if (nonAdsSlots.isNotEmpty()) {
+                when {
+                    nonAdsSlots.size == 1 && (aHits.isNotEmpty() || stop.hasStar) -> {
+                        deliveries[nonAdsSlots.first().column.id] = true
+                    }
+                    aHits.size >= nonAdsSlots.size -> {
+                        // Row has an 'A' for every configured newspaper column (e.g. "AAAR" / "*AAA" for 3 newspapers)
+                        nonAdsSlots.forEach { slot -> deliveries[slot.column.id] = true }
+                    }
+                    aHits.isNotEmpty() -> {
+                        // Partial newspaper hits (e.g. 1 of 3 newspapers): assign each hit to its nearest X-slot
+                        val usedIds = mutableSetOf<String>()
+                        for (hit in aHits) {
+                            val best = nonAdsSlots
+                                .filter { it.column.id !in usedIds }
+                                .minByOrNull { abs(hit.localX - it.meanLocalX) }
+                            if (best != null) {
+                                deliveries[best.column.id] = true
+                                usedIds += best.column.id
+                            }
+                        }
+                    }
+                    stop.hasStar -> {
+                        // '*' without OCR-recognized 'A' still means newspaper(s) only
+                        nonAdsSlots.forEach { slot -> deliveries[slot.column.id] = true }
+                    }
+                }
+            }
+
+            if (stop.hasStar && !stop.namedAds && adsSlot != null) {
+                deliveries[adsSlot.column.id] = false
+            }
+            return deliveries
+        }
 
         val usedSlotIds = mutableSetOf<String>()
         for (hit in stop.hits) {
@@ -999,6 +1193,30 @@ object BundleLabelParser {
         if (LEGEND_PHRASES.any { upper.contains(it) }) return true
         if (upper.startsWith("+) ") || upper.startsWith("*) ")) return true
         return false
+    }
+
+    private fun detectBandCountForCrop(
+        tableWords: List<OcrWord>,
+        tableLeft: Float,
+        tableWidth: Float
+    ): Int {
+        val safeW = max(1f, tableWidth)
+        // Find distinct horizontal clusters of delivery markers (excluding single-letter access codes)
+        val markerXs = tableWords
+            .filter { isPureMarkerText(it.text) && it.text.trim().uppercase() !in ACCESS_CODES }
+            .map { ((it.box.centerX - tableLeft) / safeW).coerceIn(0f, 1f) }
+            .sorted()
+
+        if (markerXs.isEmpty()) return 1
+
+        val clusterCenters = mutableListOf<Float>()
+        for (x in markerXs) {
+            val last = clusterCenters.lastOrNull()
+            if (last == null || x - last > 0.24f) {
+                clusterCenters += x
+            }
+        }
+        return clusterCenters.size.coerceIn(1, 3)
     }
 
     private fun detectBandCount(

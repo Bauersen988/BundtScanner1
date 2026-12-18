@@ -8,6 +8,7 @@ import com.example.myapplication.ocr.OcrBox
 import com.example.myapplication.ocr.OcrDocument
 import com.example.myapplication.ocr.OcrLine
 import com.example.myapplication.ocr.OcrWord
+import com.example.myapplication.ocr.ScanMetadataOverride
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -394,5 +395,127 @@ class BundleLabelParserTest {
         assertEquals("Skovvej 1", bundle.rows[2].fullAddress)
         assertEquals("Skovvej 3", bundle.rows[3].fullAddress)
         assertEquals("Skovvej 5", bundle.rows[4].fullAddress)
+    }
+
+    @Test
+    fun parsesCroppedAddressBlockWithSessionMetadataAndCarryOverStreetAcrossPhotos() {
+        // Photo 1: tightly cropped address block (no header, no postal code in image)
+        val photo1Lines = listOf(
+            line("STENDALSVEJ", 30f, 40f, 260f, 70f),
+            line("25", 130f, 80f, 165f, 108f),
+            line("AR", 360f, 80f, 415f, 108f),
+            line("27", 130f, 118f, 165f, 146f),
+            line("*A", 350f, 118f, 400f, 146f)
+        )
+        val photo1 = BundleLabelParser.parse(
+            document = OcrDocument(500f, 400f, photo1Lines),
+            existingColumns = DeliveryColumn.defaults(),
+            metadataOverride = ScanMetadataOverride(
+                routeNumber = "86",
+                postalCode = "9520",
+                bundleNumber = 1,
+                totalBundles = 3,
+                isCroppedAddressBlock = true
+            )
+        )
+
+        assertEquals("86", photo1.routeNumber)
+        assertEquals("9520", photo1.postalCode)
+        assertEquals("Skørping", photo1.city)
+        assertEquals(1, photo1.bundleNumber)
+        assertEquals(3, photo1.totalBundles)
+        assertEquals(2, photo1.rows.size)
+        assertEquals("Stendalsvej 25", photo1.rows[0].fullAddress)
+        assertEquals("9520", photo1.rows[0].postalCode)
+        assertEquals("Skørping", photo1.rows[0].city)
+
+        // Photo 2 for the same bundle: starts directly with house numbers continuing Stendalsvej
+        val photo2Lines = listOf(
+            line("29", 130f, 40f, 165f, 68f),
+            line("AR", 360f, 40f, 415f, 68f),
+            line("30", 130f, 78f, 165f, 106f),
+            line("R", 385f, 78f, 415f, 106f)
+        )
+        val photo2 = BundleLabelParser.parse(
+            document = OcrDocument(500f, 300f, photo2Lines),
+            existingColumns = DeliveryColumn.defaults(),
+            metadataOverride = ScanMetadataOverride(
+                routeNumber = "86",
+                postalCode = "9520",
+                bundleNumber = 1,
+                totalBundles = 3,
+                carryOverStreet = photo1.rows.last().streetName,
+                isCroppedAddressBlock = true
+            )
+        )
+
+        assertEquals(2, photo2.rows.size)
+        assertEquals("Stendalsvej 29", photo2.rows[0].fullAddress)
+        assertEquals("Stendalsvej 30", photo2.rows[1].fullAddress)
+        assertEquals("9520", photo2.rows[1].postalCode)
+        assertEquals("Skørping", photo2.rows[1].city)
+    }
+
+    @Test
+    fun mapsMarkersStrictlyToUserConfiguredWeeklyNewspapersWithoutPhantomColumns() {
+        val weeklyColumns = listOf(
+            DeliveryColumn(DeliveryColumn.DEFAULT_NEWSPAPER_ID, "Roskilde Avis", DeliveryColumnKind.NEWSPAPER, "A"),
+            DeliveryColumn("newspaper_2", "Hornsherred Lokalavis", DeliveryColumnKind.NEWSPAPER, "A"),
+            DeliveryColumn("newspaper_3", "Lejre Lokalavis", DeliveryColumnKind.NEWSPAPER, "A"),
+            DeliveryColumn(DeliveryColumn.DEFAULT_ADS_ID, "Reklamesæt", DeliveryColumnKind.ADS, "R")
+        )
+
+        val croppedLines = listOf(
+            line("VELLERUPVEJ", 20f, 20f, 180f, 44f),
+            // Full delivery: AAAR + stray grid noise "I"
+            line("5", 130f, 52f, 155f, 76f),
+            line("AAAR", 300f, 52f, 420f, 76f),
+            line("I", 455f, 52f, 465f, 76f),
+            // Newspaper only: *AAA -> all 3 newspapers Ja, Reklamesæt Nej
+            line("6", 130f, 84f, 155f, 108f),
+            line("*AAA", 275f, 84f, 395f, 108f),
+            // Partial: only middle newspaper (x ≈ 345) + R (x ≈ 405)
+            line("10", 130f, 116f, 160f, 140f),
+            line("A", 338f, 116f, 358f, 140f),
+            line("R", 395f, 116f, 418f, 140f)
+        )
+
+        val bundle = BundleLabelParser.parse(
+            document = OcrDocument(500f, 250f, croppedLines),
+            existingColumns = weeklyColumns,
+            metadataOverride = ScanMetadataOverride(
+                routeNumber = "500",
+                postalCode = "4060",
+                bundleNumber = 1,
+                totalBundles = 5,
+                isCroppedAddressBlock = true,
+                useStrictExistingColumns = true
+            )
+        )
+
+        // Exact 4 user-configured columns, no phantom "Levering (I)" column created
+        assertEquals(
+            listOf("Roskilde Avis", "Hornsherred Lokalavis", "Lejre Lokalavis", "Reklamesæt"),
+            bundle.detectedColumns.map { it.name }
+        )
+        assertEquals(3, bundle.rows.size)
+
+        // Vellerupvej 5 -> Ja, Ja, Ja, Ja
+        assertTrue(bundle.rows[0].deliveries[DeliveryColumn.DEFAULT_NEWSPAPER_ID] == true)
+        assertTrue(bundle.rows[0].deliveries["newspaper_2"] == true)
+        assertTrue(bundle.rows[0].deliveries["newspaper_3"] == true)
+        assertTrue(bundle.rows[0].deliveries[DeliveryColumn.DEFAULT_ADS_ID] == true)
+
+        // Vellerupvej 6 -> Ja, Ja, Ja, Nej
+        assertTrue(bundle.rows[1].deliveries[DeliveryColumn.DEFAULT_NEWSPAPER_ID] == true)
+        assertTrue(bundle.rows[1].deliveries["newspaper_2"] == true)
+        assertTrue(bundle.rows[1].deliveries["newspaper_3"] == true)
+        assertFalse(bundle.rows[1].deliveries[DeliveryColumn.DEFAULT_ADS_ID] == true)
+
+        // Vellerupvej 10 -> Nej, Ja, Nej, Ja
+        assertFalse(bundle.rows[2].deliveries[DeliveryColumn.DEFAULT_NEWSPAPER_ID] == true)
+        assertTrue(bundle.rows[2].deliveries["newspaper_2"] == true)
+        assertFalse(bundle.rows[2].deliveries["newspaper_3"] == true)
+        assertTrue(bundle.rows[2].deliveries[DeliveryColumn.DEFAULT_ADS_ID] == true)
     }
 }

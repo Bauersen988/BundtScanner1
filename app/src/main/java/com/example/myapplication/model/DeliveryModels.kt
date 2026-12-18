@@ -53,6 +53,20 @@ data class DeliveryRow(
         get() = listOf(streetName.trim(), houseNumber.trim())
             .filter { it.isNotEmpty() }
             .joinToString(" ")
+
+    /**
+     * Combined single-field address + postal code (+ city) for Multistop Navigation CSV export,
+     * e.g. "Møldrupvej 21, 9520 Skørping" or "Møldrupvej 21, 9520".
+     */
+    val combinedAddressWithPostal: String
+        get() {
+            val postalAndCity = listOf(postalCode.trim(), city.trim())
+                .filter { it.isNotEmpty() }
+                .joinToString(" ")
+            return listOf(fullAddress, postalAndCity)
+                .filter { it.isNotEmpty() }
+                .joinToString(", ")
+        }
 }
 
 data class ScannedBundle(
@@ -149,6 +163,32 @@ data class DeliverySession(
                     add(if (row.deliveries[col.id] == true) "Ja" else "Nej")
                 }
                 add(row.note)
+            }
+        }
+        return listOf(header) + body
+    }
+
+    /**
+     * Builds the dynamic semicolon-separated CSV rows for Multistop Navigation:
+     * Adresse (combined street + postal code + city) ; <dynamic delivery columns...> ; Henvendelse/Bemærkning
+     *
+     * Preserves exact bundle & stop order and NEVER includes the internal route number.
+     */
+    fun toMultistopCsvRows(): List<List<String>> {
+        val activeColumns = columns
+        val includeNoteColumn = combinedRows.any { it.note.isNotBlank() }
+        val header = buildList {
+            add("Adresse")
+            activeColumns.forEach { add(it.name) }
+            if (includeNoteColumn) add("Henvendelse/Bemærkning")
+        }
+        val body = combinedRows.map { row ->
+            buildList {
+                add(row.combinedAddressWithPostal)
+                activeColumns.forEach { col ->
+                    add(if (row.deliveries[col.id] == true) "Ja" else "Nej")
+                }
+                if (includeNoteColumn) add(row.note)
             }
         }
         return listOf(header) + body

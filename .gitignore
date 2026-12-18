@@ -13,3 +13,11 @@
 .externalNativeBuild
 .cxx
 local.properties
+
+# Release signing secrets (never commit to version control)
+keystore.properties
+*.jks
+*.keystore
+
+# Local scratch/audit directories
+.scratch/

@@ -103,8 +103,7 @@ fun BundlesTab(
                         color = MaterialTheme.colorScheme.onPrimaryContainer
                     )
                     Text(
-                        text = "Scan hver bundtoverligger (f.eks. 1 af 3, 2 af 3, 3 af 3). " +
-                            "Bundterne sorteres automatisk i bundtnummer-rækkefølge og bevarer den præcise leveringsrækkefølge på hvert bundt.",
+                        text = "Indtast rute, postnummer og antal bundter, indram kun adresseblokken i kameraet, og verificér hvert bundt én ad gangen.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onPrimaryContainer
                     )
@@ -115,19 +114,19 @@ fun BundlesTab(
                         Button(
                             onClick = onTakePhotoClick,
                             enabled = !isScanning,
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.weight(1.25f)
                         ) {
                             Icon(Icons.Default.CameraAlt, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
-                            Text("Tag foto")
+                            Text("Start scanning")
                         }
                         FilledTonalButton(
                             onClick = onPickPhotosClick,
                             enabled = !isScanning,
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.weight(0.85f)
                         ) {
                             Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
+                            Spacer(Modifier.width(6.dp))
                             Text("Galleri")
                         }
                     }
