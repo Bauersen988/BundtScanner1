@@ -1,6 +1,6 @@
-# Google Play Launch Guide — BundtScanner (`v1.0.0`)
+# Google Play Launch Guide — BundtScanner (`v1.1.0` / `versionCode 3`)
 
-Your app is configured for Google Play with permanent Application ID **`com.bauersen.bundtscanner`**, R8 code & resource shrinking, native crash symbol packaging (`debugSymbolLevel = "FULL"`), Android 13+ themed monochrome icon, and **100% offline processing** (zero internet permission, zero OAuth/login friction, 🟢 Play Policy Compliant).
+Your app is configured for Google Play official release with permanent Application ID **`com.bauersen.bundtscanner`**, version **`1.1.0` (`versionCode = 3`)**, clean full-bleed launcher icons + Android 13+ themed monochrome icon, native debug symbol packaging (`debugSymbolLevel = "FULL"`), and **100% offline processing** (zero internet permission, zero OAuth/login friction, 🟢 Play Policy Compliant).
 
 ---
 
@@ -44,7 +44,7 @@ A ready-to-host Danish + English privacy policy is already included at `docs/pri
 
 Create a new app in [Google Play Console](https://play.google.com/console/) named **BundtScanner** (Default language: **Danish — `da-DK`**), then complete **App content**:
 
-| Play Console Section | Recommended Answer for BundtScanner v1.0.0 |
+| Play Console Section | Recommended Answer for BundtScanner v1.1.0 |
 | :--- | :--- |
 | **Privacy Policy** | Paste your hosted `privacy-policy.html` URL |
 | **App Access** | **All functionality is available without special access** *(no login required)* |
@@ -59,6 +59,16 @@ Create a new app in [Google Play Console](https://play.google.com/console/) name
 ---
 
 ## Step 4: Store Listing Copy & Assets
+
+### Ready-to-Use Danish Release Notes (*Produktbemærkning*, under 500 chars)
+```text
+BundtScanner v1.1.0 — officiel udgivelse:
+• Guidet bundt-for-bundt scanning med fokuseret kameraramme
+• Indtast rute, postnummer, antal bundter og ugens aviser
+• Hurtig verifikation med redigering og indsættelse af adresser mellem stop
+• Kopiér semikolon-separeret CSV direkte til udklipsholderen (100% offline)
+• Opdateret appikon og stabilitetsforbedringer
+```
 
 ### Ready-to-Use Danish Store Listing
 - **App-navn**: `BundtScanner`
@@ -80,10 +90,12 @@ Create a new app in [Google Play Console](https://play.google.com/console/) name
   Al billedgenkendelse sker lokalt på enheden uden internetforbindelse. Ingen data indsamles eller deles.
   ```
 
-### Required Graphic Assets
-- **App Icon (512×512 PNG)**: Already generated and ready at `app/src/main/res/drawable-nodpi/ic_app_logo.png`!
-- **Feature Graphic (1024×500 PNG/JPG)**: Create a simple dark-navy (`#203852`) banner with the BundtScanner icon and title.
-- **Phone Screenshots (at least 2)**: Take screenshots of the **Bundter** tab, the **Camera crop overlay**, the **Verificér Bundt** sheet, and the **Eksport / Kopiér CSV** screen on your phone.
+### Required Graphic Assets (Ready in `play-store-assets/`)
+- **App Icon (512×512 PNG)**: `play-store-assets/app-icon-512x512.png`
+- **Feature Graphic (1024×500 PNG)**: `play-store-assets/feature-graphic-1024x500.png`
+- **Phone Screenshots (1080×1920 PNG, GDPR-safe)**:
+  - `play-store-assets/screenshot-1-adresser.png`
+  - `play-store-assets/screenshot-2-eksport-csv.png`
 
 ---
 
